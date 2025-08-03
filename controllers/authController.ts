@@ -9,7 +9,6 @@ import {
 import { IUser, User, UserQueryType } from "../models/User.js";
 import { dateFormatter, setCookie } from "../utils/helpers.js";
 import { createAccessToken } from "../middlewares/authMiddlewares.js";
-import { IBlog } from "../models/Blog.js";
 import {
   ConfiguredPopulatedBlogPost,
   PopulatedBlogPost,
