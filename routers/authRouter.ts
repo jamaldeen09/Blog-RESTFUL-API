@@ -1,56 +1,43 @@
-import {
-  forgotPasswordValidationChain,
-  loginValidationChain,
-  newPasswordValidationChain,
-  otpValidationChain,
-  registerValidationChain,
-} from "./../middlewares/validation.js";
-import express from "express";
-import { AuthService } from "../controllers/authController.js";
-import {
-  validatePasswordResetToken,
-  validationMiddleware,
-  verifyAccessToken,
-} from "../middlewares/authMiddleware.js";
+import express, { Request, Response } from "express";
+import { createValidation } from "../utils/helpers.js";
+import { validationMiddleware, verifyAccessToken } from "../middlewares/authMiddlewares.js";
+import { AuthController } from "../controllers/authController.js";
+import { User } from "../models/User.js";
 
 export const authRouter: express.Router = express.Router();
 
-// auth routes
 authRouter.post(
-  "/register",
-  registerValidationChain,
+  "/userRegistration",
+  createValidation("register"),
   validationMiddleware,
-  AuthService.register
+  AuthController.userRegistration
 );
+authRouter.post(
+  "/adminRegistration",
+  createValidation("register"),
+  validationMiddleware,
+  AuthController.adminRegistration
+);
+
 authRouter.post(
   "/login",
-  loginValidationChain,
+  createValidation("login"),
   validationMiddleware,
-  AuthService.login
+  AuthController.login
 );
+
 authRouter.post(
-  "/forgotPassword",
-  forgotPasswordValidationChain,
-  validationMiddleware,
-  AuthService.forgotPassword
-);
-authRouter.post(
-  "/validateOtp",
-  validatePasswordResetToken,
-  otpValidationChain,
-  validationMiddleware,
-  AuthService.validateOtp
-);
-authRouter.patch(
-  "/changePassword",
+  "/logout",
   verifyAccessToken,
-  newPasswordValidationChain,
-  validationMiddleware,
-  AuthService.changePassword
-);
+  AuthController.logout
+)
 
 authRouter.get(
   "/getInformation",
   verifyAccessToken,
-  AuthService.getUsersinformation
+  AuthController.getUsersInformation
+)
+
+authRouter.get("/users", async (req: Request, res: Response) =>
+  res.json(await User.find())
 );

@@ -1,319 +1,267 @@
+import { Request } from "express";
 import {
-  createAccessToken,
-  createPasswordResetToken,
-  generateOTP,
-} from "./../middlewares/authMiddleware.js";
-import { IUser, User, UserQueryType } from "../models/User.js";
-import {
-  authReturnType,
+  AsyncReturnType,
   ConfiguredRequest,
-  ConfiguredResponse,
-  LoginDetailsType,
-  PasswordResetTokenPayload,
+  ResponseType,
   UserClass,
-  validatorReturnType,
-} from "./../types/authTypes.js";
-import { Request, Response } from "express";
-import nodemailer from "nodemailer";
-import SMTPTransport from "nodemailer/lib/smtp-transport/index.js";
-import dotenv from "dotenv";
-import { hashSync } from "bcrypt";
-import { Types } from 'mongoose';
+  ValidationReturnType,
+} from "../types/authTypes.js";
+import { IUser, User, UserQueryType } from "../models/User.js";
+import { dateFormatter, setCookie } from "../utils/helpers.js";
+import { createAccessToken } from "../middlewares/authMiddlewares.js";
+import { IBlog } from "../models/Blog.js";
+import {
+  ConfiguredPopulatedBlogPost,
+  PopulatedBlogPost,
+} from "../types/blogTypes.js";
 
-dotenv.config();
-
-// register
-export class AuthService {
-  static async register(
+export class AuthController {
+  static async userRegistration(
     req: Request,
-    res: Response<ConfiguredResponse>
-  ): authReturnType {
+    res: ResponseType
+  ): AsyncReturnType {
     try {
-      const reqData = (req as ConfiguredRequest).data as UserClass;
-      const { firstname, lastname, email, password } = reqData;
+      const reqData = (req as ConfiguredRequest).data as Omit<IUser, "role">;
+      const { username, email, password } = reqData;
 
-      // check if users account already exsists
-      const existingAcc: UserQueryType = await User.findOne({ email });
-      if (existingAcc)
+      const existingUser: UserQueryType = await User.findByEmail(email);
+      if (existingUser)
         return res
           .status(400)
           .json({ success: false, msg: "Account already exists" });
 
-      const newUser = new UserClass(firstname, lastname, email, password, []);
-      const detailsValidation: validatorReturnType =
-        newUser.fallbackValidator();
+      const newUser: UserClass = new UserClass(username, email, password);
+      const validatedDetails: ValidationReturnType = newUser.validateDetails();
 
-      if (!detailsValidation.isValid)
+      if (!validatedDetails.isValid)
         return res.status(400).json({
           success: false,
           msg: "Validation error",
-          data: { errors: detailsValidation.errors },
+          data: { errors: validatedDetails.errors },
         });
 
-      const detailsPayload: IUser = {
-        fullName: newUser.fullName,
-        email: newUser.email,
+      const userPayload: Omit<IUser, "role" | "avatar" | "likedPosts"> = {
+        username: newUser.username,
         password: newUser.usersPassword,
-        projects: newUser.projects,
+        email: newUser.email,
       };
 
-      const registeredUser: UserQueryType = await User.create(detailsPayload);
+      const createdAcc: UserQueryType = await User.create(userPayload);
+      const userId: string = createdAcc._id as string;
+      const accessToken: string = createAccessToken(userId);
 
-      const userId = registeredUser._id as string;
-      const accessToken: string = createAccessToken(userId.toString());
-
-      res.cookie("accessToken", accessToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: process.env.NODE_ENV === "production" ? "strict" : "lax",
-        maxAge: 2 * 24 * 60 * 60 * 1000,
-      });
-
+      setCookie(res, 2 * 24 * 60 * 60 * 1000, accessToken, "accessToken");
       return res.status(201).json({
         success: true,
         msg: "Account created",
       });
     } catch (err) {
       console.error(err);
-      return res.status(500).json({
-        success: false,
-        msg: "Server Error",
-      });
+      return res.status(500).json({ success: false, msg: "Server error" });
     }
   }
 
-  static async login(
+  static async adminRegistration(
     req: Request,
-    res: Response<ConfiguredResponse>
-  ): authReturnType {
+    res: ResponseType
+  ): AsyncReturnType {
     try {
-      const reqData = (req as ConfiguredRequest).data as LoginDetailsType;
+      const reqData = (req as ConfiguredRequest).data as Omit<IUser, "role">;
+      const { username, email, password } = reqData;
+
+      const existingUser: UserQueryType = await User.findByEmail(email);
+      if (existingUser)
+        return res
+          .status(400)
+          .json({ success: false, msg: "Account already exists" });
+
+      const newUser: UserClass = new UserClass(
+        username,
+        email,
+        password,
+        "admin"
+      );
+      const validatedDetails: ValidationReturnType = newUser.validateDetails();
+
+      if (!validatedDetails.isValid)
+        return res.status(400).json({
+          success: false,
+          msg: "Validation error",
+          data: { errors: validatedDetails.errors },
+        });
+
+      const detailsPayload: Omit<IUser, "role" | "avatar" | "likedPosts"> = {
+        username: newUser.username,
+        password: newUser.usersPassword,
+        email: newUser.email,
+      };
+      const createdAcc: UserQueryType = await User.create(detailsPayload);
+      const userId: string = createdAcc._id as string;
+      const accessToken: string = createAccessToken(userId);
+
+      setCookie(res, 2 * 24 * 60 * 60 * 1000, accessToken, "accessToken");
+      return res.status(201).json({
+        success: true,
+        msg: "Account created",
+      });
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ success: false, msg: "Server error" });
+    }
+  }
+
+  static async login(req: Request, res: ResponseType): AsyncReturnType {
+    try {
+      const reqData = (req as ConfiguredRequest).data as Omit<
+        IUser,
+        "username" | "role"
+      >;
       const { email, password } = reqData;
 
-      const existingAccount: UserQueryType = await User.findByEmail(email);
-      if (!existingAccount)
+      const existingUser: UserQueryType = await User.findByEmail(email);
+      if (!existingUser)
         return res
           .status(404)
           .json({ success: false, msg: "Account was not found" });
 
-      const isValidCredentials: boolean =
-        await existingAccount.comparePasswords(password);
+      // validate credentials
+      const isValidCredentials: boolean = await existingUser.comparePasswords(
+        password
+      );
 
       if (!isValidCredentials)
         return res
           .status(400)
           .json({ success: false, msg: "Invalid credentials" });
 
-      const userId: string = existingAccount._id as string;
-      const accessToken = createAccessToken(userId.toString());
+      const userId: string = existingUser._id as string;
+      const accessToken: string = createAccessToken(userId);
 
-      res.cookie("accessToken", accessToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: process.env.NODE_ENV === "production" ? "strict" : "lax",
-        maxAge: 2 * 24 * 60 * 60 * 1000,
-      });
-
-      return res.status(200).json({
-        success: true,
-        msg: "Login successfull",
-      });
+      setCookie(res, 2 * 24 * 60 * 60 * 1000, accessToken, "accessToken");
+      return res.status(200).json({ success: true, msg: "Login successfull" });
     } catch (err) {
       console.error(err);
-      return res.status(500).json({
-        success: false,
-        msg: "Server error",
-      });
+      return res.status(500).json({ success: false, msg: "Server error" });
     }
   }
 
-  static async forgotPassword(
-    req: Request,
-    res: Response<ConfiguredResponse>
-  ): authReturnType {
+  static async logout(req: Request, res: ResponseType): AsyncReturnType {
     try {
-      const reqData = (req as ConfiguredRequest).data as { email: string };
-      const { email } = reqData;
+      const tokenPayload = (req as ConfiguredRequest).accessTokenPayload;
+      const { userId } = tokenPayload;
 
-      // check if users account exists
-      const existingAcc: UserQueryType = await User.findByEmail(email);
-      if (!existingAcc)
+      if (!userId)
+        return res
+          .status(401)
+          .json({ success: false, msg: "Unauthorized Access" });
+
+      res.clearCookie("accessToken");
+      return res.status(200).json({ success: true, msg: "Logout successfull" });
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ success: false, msg: "Server error" });
+    }
+  }
+
+  static async getUsersInformation(
+    req: Request,
+    res: ResponseType
+  ): AsyncReturnType {
+    try {
+      const tokenPayload = (req as ConfiguredRequest).accessTokenPayload;
+      const { userId } = tokenPayload;
+      const existingUser: UserQueryType = await User.findById(userId).populate({
+        path: "likedPosts",
+        model: "Blog",
+        populate: [
+          {
+            path: "author",
+            model: "User",
+            select: "avatar username",
+          },
+          {
+            path: "comments",
+            model: "Comment",
+            populate: [
+              {
+                path: "sender",
+                model: "User",
+                select: "username avatar",
+              },
+              {
+                path: "likedBy",
+                model: "User",
+                select: "username avatar",
+              },
+            ],
+            select: "sender likes content sentAt likedBy",
+          },
+          {
+            path: "likedBy",
+            model: "User",
+            select: "username avatar",
+          },
+        ],
+      });
+
+      if (!existingUser)
         return res
           .status(404)
           .json({ success: false, msg: "Account was not found" });
 
-      const transporter: nodemailer.Transporter<
-        SMTPTransport.SentMessageInfo,
-        SMTPTransport.Options
-      > = nodemailer.createTransport({
-        host: "smtp.mail.yahoo.com",
-        port: 465,
-        secure: true,
-        auth: {
-          user: process.env.EMAIL_USER,
-          pass: process.env.YAHOO_APP_PASSWORD,
-        },
-      });
+      const typedPosts: PopulatedBlogPost[] = existingUser.likedPosts.map(
+        (post: unknown): PopulatedBlogPost => post as PopulatedBlogPost
+      );
 
-      const generatedOtp: string = generateOTP();
-      const userId: string = existingAcc._id as string;
-      const passwordResetToken: string = createPasswordResetToken(userId);
-
-      await transporter.sendMail({
-        from: `"AppName" <${process.env.EMAIL_USER}>`,
-        to: email,
-        subject: "Password Reset OTP",
-        text: `Your OTP is: ${generatedOtp}`,
-        html: `<div class="height:40vh;display:flex;justify-content:center;align-items:center;font-size:1.1rem;font-weight:bold">
-                <h1>${generatedOtp}</h1>
-            </div>`,
-      });
-      // adjust html to your desire
-
-      await User.findOneAndUpdate(
-        { email },
-        {
-          $set: { otp: generatedOtp },
+      const finalPostPayload: ConfiguredPopulatedBlogPost[] = typedPosts.map(
+        (post: PopulatedBlogPost) => {
+          return {
+            _id: post._id,
+            title: post.title,
+            content: post.content,
+            thumbnail: post.thumbnail,
+            author: post.author,
+            tags: post.tags,
+            isPublished: post.isPublished,
+            createdAt: dateFormatter(post.createdAt),
+            likes: post.likes,
+            comments: post.comments.map((comment) => {
+              return {
+                sender: comment.sender,
+                likes: comment.likes,
+                content: comment.content,
+                sentAt: dateFormatter(comment.sentAt),
+                _id: comment._id,
+                likedBy: comment.likedBy.map((like) => {
+                  return {
+                    username: like.username,
+                    avatar: like.avatar,
+                  };
+                }),
+              };
+            }),
+            likedBy: post.likedBy,
+          };
         }
       );
 
-      res.cookie("passwordResetToken", passwordResetToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: process.env.NODE_ENV === "production" ? "strict" : "lax",
-        maxAge: 10 * 60 * 1000,
-      });
-
-      return res.status(200).json({
-        success: true,
-        msg: "If your account exists, an otp has been sent to you",
-      });
-    } catch (err) {
-      console.error(err);
-      return res.status(500).json({ success: false, msg: "Server error" });
-    }
-  }
-
-  static async validateOtp(
-    req: Request,
-    res: Response<ConfiguredResponse>
-  ): authReturnType {
-    try {
-      const passwordResetToken: PasswordResetTokenPayload = (
-        req as ConfiguredRequest
-      ).passwordResetUser;
-
-      const otpContainer = (req as ConfiguredRequest).data as { otp: string };
-      const { id } = passwordResetToken;
-      const { otp } = otpContainer;
-
-      const existingAcc: UserQueryType = await User.findById(id);
-      if (!existingAcc)
-        return res
-          .status(404)
-          .json({ success: false, msg: "Account was not found" });
-
-      if (!otp)
-        return res
-          .status(400)
-          .json({ success: false, msg: "Otp was not provided" });
-
-      const storedOtp: string = existingAcc?.otp as string;
-      const otpComparison: boolean = storedOtp === otp;
-
-      if (!otpComparison)
-        return res.status(400).json({ success: false, msg: "Invalid otp" });
-
-      return res.status(200).json({ success: true, msg: "Otp validated" });
-    } catch (err) {
-      console.error(err);
-      return res.status(500).json({ success: false, msg: "Server error" });
-    }
-  }
-
-  static async changePassword(
-    req: Request,
-    res: Response<ConfiguredResponse>
-  ): authReturnType {
-    try {
-      const reqData = (req as ConfiguredRequest).data as {
-        newPassword: string;
-      };
-      const tokenPayload = (req as ConfiguredRequest).accessTokenUser;
-      const { newPassword } = reqData;
-      const { userId } = tokenPayload;
-      const hashedNewPassword: string = hashSync(newPassword, 12);
-
-      const existingAcc: UserQueryType = await User.findByIdAndUpdate(
-        userId,
-        {
-          $set: { password: hashedNewPassword, otp: null },
-        },
-        { new: true }
-      );
-
-      if (!existingAcc)
-        return res
-          .status(404)
-          .json({ success: false, msg: "Account was not found" });
-
-      return res.status(200).json({
-        success: true,
-        msg: "Password reset successfull",
-      });
-    } catch (err) {
-      console.error(err);
-      return res.status(500).json({ success: false, msg: "Server error" });
-    }
-  }
-
-  static async getUsersinformation (
-    req: Request,
-    res: Response<ConfiguredResponse>
-  ): authReturnType {
-    try {
-      const tokenWithPaylod = (req as ConfiguredRequest).accessTokenUser
-      const { userId } = tokenWithPaylod
-
-      const existingAccount: UserQueryType = await User.findById(userId).populate({
-        path: "projects",
-        model: "Project",
-        populate: [
-          {
-            path: "members",
-            model: "User",
-            select: "fullName",
-          },
-          {
-            path: "owner",
-            model: "User",
-            select: "fullName"
-          },
-          {
-            path: "tasks",
-            model: "Task"
-          }
-        ]
-      })
-      if (!existingAccount)
-        return res.status(404).json({ success: false, msg: "Account was not found" })
-
-
-      const detailsPayload: {
-        fullName: string,
-        email: string,
-        projects: {
-          title: string,
-          description: string,
-          members: string[],
-        } | Types.ObjectId[]
+      const userPayload: {
+        username: string;
+        role: "admin" | "user";
+        avatar: string;
+        likedPosts: ConfiguredPopulatedBlogPost[];
       } = {
-        fullName: existingAccount.fullName,
-        email: existingAccount.email,
-        projects: existingAccount.projects
-      }
+        username: existingUser.username,
+        role: existingUser.role,
+        avatar: existingUser.avatar,
+        likedPosts: finalPostPayload,
+      };
 
-      return res.status(200).json({ success: false, msg: "Information fetch successful", data: {...detailsPayload} })
+      return res.status(200).json({
+        success: true,
+        msg: "Information fetch successfull",
+        data: { ...userPayload },
+      });
     } catch (err) {
       console.error(err);
       return res.status(500).json({ success: false, msg: "Server error" });

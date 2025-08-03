@@ -1,53 +1,49 @@
-import mongoose, { Document, Model, Schema, Types } from "mongoose";
-import bcrypt from "bcrypt";
+import mongoose, { Schema, Document, Model, Types } from "mongoose";
+import bcrypt from "bcrypt"
 
 export interface IUser {
-  fullName: string;
+  username: string;
   email: string;
   password: string;
-  projects: Types.ObjectId[];
-  otp?: string | null;
+  avatar: string;
+  likedPosts: Types.ObjectId[],
+  role: "user" | "admin";
 }
 
-interface IUserInstanceMethods {
+interface IUserInstanceMethods extends Document {
   comparePasswords(rawPassword: string): Promise<boolean>;
 }
+type UserDocument = IUser & Document & IUserInstanceMethods;
 
-type UserDocument = Document & IUser & IUserInstanceMethods;
+export type UserQueryType = UserDocument | null;
 
 interface UserModel extends Model<UserDocument, {}, IUserInstanceMethods> {
-  findByEmail(email: string): Promise<UserDocument | null>;
+  findByEmail(email: string): Promise<UserDocument>;
 }
 
 const userSchema = new Schema<IUser, UserModel, IUserInstanceMethods>({
-  fullName: { type: String, required: true },
+  username: { type: String, required: true, unique: true },
   email: { type: String, required: true, unique: true },
   password: { type: String, required: true },
-  otp: { type: String, default: null },
-  projects: {
-    type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Project" }],
-    default: [],
-  },
+  avatar: { type: String, default: "https://img.freepik.com/premium-vector/default-avatar-profile-icon-social-media-user-image-gray-avatar-icon-blank-profile-silhouette-vector-illustration_561158-3407.jpg" },
+  likedPosts: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Blog" }], default: [] },
+  role: { type: String, enum: ["user", "admin"], default: "user" },
 });
-
-userSchema.methods.comparePasswords = async function (
-  this: UserDocument,
-  rawPassword: string
-): Promise<boolean> {
-  return await bcrypt.compare(rawPassword, this.password);
-};
 
 userSchema.statics.findByEmail = async function (
   this: UserModel,
   email: string
-): Promise<UserDocument | null> {
-  const emailRegex: RegExp =
+): Promise<UserDocument | null>{
+  const emailRegex =
     /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
   if (!emailRegex.test(email)) throw new Error("Invalid email address");
 
-  const existingAccount: UserQueryType = await User.findOne({ email });
-  return existingAccount;
+  const foundUser: UserQueryType = await this.findOne({ email });
+  return foundUser;
 };
 
-export type UserQueryType = UserDocument | null;
+userSchema.methods.comparePasswords = async function (this: UserDocument, rawPassword: string): Promise<boolean> {
+  return await bcrypt.compare(rawPassword, this.password)
+}
+
 export const User = mongoose.model<IUser, UserModel>("User", userSchema);

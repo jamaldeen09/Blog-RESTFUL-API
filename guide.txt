@@ -1,0 +1,90 @@
+🧠 Entities
+User
+username: string (unique)
+
+email: string (unique)
+
+password: string (hashed)
+
+role: "user" | "admin"
+
+BlogPost
+
+title: string
+
+content: string (markdown or rich text)
+
+thumbnail: string (image file path)
+
+author: ObjectId (ref to User)
+
+tags: string[]
+
+isPublished: boolean
+
+createdAt: Date
+
+🔐 Auth Flow
+JWT + cookie based auth (reuse your old logic)
+
+Admins can see all posts
+
+Users can only see their own unpublished posts
+
+🧰 Core Routes
+Auth
+POST /api/auth/register
+
+POST /api/auth/login
+
+POST /api/auth/logout
+
+GET /api/auth/me
+
+Blogs
+POST /api/blogs – create blog (upload thumbnail image)
+
+GET /api/blogs – get all published blogs (with search, tag filter, pagination)
+
+GET /api/blogs/me – get my blogs (all, published or not)
+
+PATCH /api/blogs/:id – update blog (only author or admin)
+
+DELETE /api/blogs/:id – delete blog (only author or admin)
+
+📷 Image Upload
+Use multer for handling uploads. Store files in /uploads/ folder and save file path in thumbnail.
+
+⚖️ Access Control
+Middleware to check if user is admin or owner of blog for updates/deletes.
+
+Normal users cannot modify other users' blogs.
+
+💡 Bonus Ideas
+
+Add a route for tags: GET /api/tags → unique tag list
+
+Add a like system
+
+Add commenting (nested objects)
+
+Write a Postman collection or Swagger docs
+
+
+Auth checks
+
+-- register 
+  . Check if user already exists (if not continue)
+
+-- login
+  . Check if user already exists (if they do continue)
+  . Check if users password is valid
+
+--- Validation Chains (AUTH)--- 
+
+-- register / body("username").notEmpty().withMessage("A username must be provided").isString().withMessage("Username provided must be a string")
+              body("email").notEmpty().withMessage("An email address must be provided").isEmail().withMessage("Invalid email address")
+              body("password").notEmpty().withMessage("A password must be provided").isString().withMessage("Password provided must be a string")
+
+-- login /   body("email").notEmpty().withMessage("An email address must be provided).isEmail().withMessage("Invalid email address")
+            body("password").notEmpty().withMessage("A password must be provided).isString().withMessage("Password provided must be a string")
